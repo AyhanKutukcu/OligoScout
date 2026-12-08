@@ -5,6 +5,8 @@ const DOC_PAGES = [
   ['multipleks', 'Multipleks'], ['prob', 'Prob & Blocker'], ['erime', 'qPCR Erime'], ['dogrulama', 'Motor doğrulaması'],
 ];
 const DOC_REGION = 'chr22:20000551-20000870';
+// Example target names follow the page language (they are typed into form fields, not shown as text).
+const docTargetName = n => (siteLanguage === 'en' ? 'Target ' : 'Hedef ') + n;
 const DOC_PROJECT_REGION = CHR + ':' + (OFF + 1) + '-' + (OFF + TPL.length);
 const DOC_FASTA = '>chr22:20000551-20000870 GRCh38.p14\n' +
   TPL.slice(20000551 - 1 - OFF, 20000870 - OFF).match(/.{1,60}/g).join('\n');
@@ -79,7 +81,7 @@ function renderGuide(el) {
 
     <section class="card"><div class="hd"><h2>2 · Tasarımı çalıştırın</h2></div><div class="bd">
       <ol class="doc-steps">
-        <li><b>Profilinizi seçin.</b> Bu örnekte ctDNA profilinin varsayılan ayarlarıyla başlayabilirsiniz. Ürün uzunluğu ve primer koşulları, seçtiğiniz profile göre doldurulur.</li>
+        <li><b>Profilinizi seçin.</b> Bu örnek için listeden ctDNA / cfDNA profilini seçin. Ürün uzunluğu ve primer koşulları seçtiğiniz profile göre doldurulur; profil seçilmeden tasarım başlatılmaz.</li>
         <li><b>İsteğe bağlı aralıkları girin.</b> Şablonun ilk bazı <code>1</code> olur. Örneğin hedef bölgenin başı <code>141</code>, sonu <code>160</code> ise amplikonun bu aralığı kapsaması istenir. Konum kısıtı istemiyorsanız alanları boş bırakın.</li>
         <li><b>Primer Tasarla’ya basın.</b> Aday üretimi, gnomAD kontrolü (veri varsa), genom özgüllüğü taraması ve seçilen çiftlerin QC analizi aynı işlemde yürütülür.</li>
         <li><b>Sonuç kartını açın.</b> Uygun çiftin F/R dizileri, ürün boyu ve Tm değerleri kartta görünür. Paneli TSV olarak kopyalayabilir veya Çift İnceleme’ye geçebilirsiniz.</li>
@@ -88,8 +90,8 @@ function renderGuide(el) {
 
     <section class="card"><div class="hd"><h2>Birden fazla hedef için multipleks tasarımı</h2></div><div class="bd stack">
       <p class="muted">Multipleks Tasarla’ya birden fazla bölge girin. Her hedef için en fazla bir çift seçilir; tüm primerler arasındaki dimerler ve genomik çapraz ürünler birlikte kontrol edilir.</p>
-      <div class="doc-box"><pre>Hedef 1  chr22:20000001-20001000
-Hedef 2  chr22:20004001-20005000</pre><button class="btn sm" type="button" id="docMultiplexExample">Bu hedefleri multipleks formunda aç</button></div>
+      <div class="doc-box"><pre>${docTargetName(1)}  chr22:20000001-20001000
+${docTargetName(2)}  chr22:20004001-20005000</pre><button class="btn sm" type="button" id="docMultiplexExample">Bu hedefleri multipleks formunda aç</button></div>
       <p class="small muted">Hedef başına aday sayısı, o bölgeden kaç özgül çiftin panel seçimine gireceğidir. “En fazla Tm aralığı”, paneldeki en yüksek ve en düşük primer Tm farkını sınırlar. Ürün boyu farkı 0 ise bu koşul uygulanmaz. Panel tüm hedefleri kapsamayabilir; sonucu ve gerekçeleri kontrol edin.</p>
       <a class="btn sm" href="/docs/multiplex">Kayıtlı etkileşim raporunu incele</a>
     </div></section>
@@ -111,15 +113,16 @@ Hedef 2  chr22:20004001-20005000</pre><button class="btn sm" type="button" id="d
     </div></section>
   </div>`;
   $('#docMultiplexExample', el).onclick = () => {
-    MPD.targets=[{name:'Hedef 1',region:'chr22:20000001-20001000'},{name:'Hedef 2',region:'chr22:20004001-20005000'}];
+    MPD.targets=[{name:docTargetName(1),region:'chr22:20000001-20001000'},{name:docTargetName(2),region:'chr22:20004001-20005000'}];
     MPD.profile='sanger';MPD.product_min=PROFILES.sanger.product_bp[0];MPD.product_max=PROFILES.sanger.product_bp[1];
     go('multipleks');
   };
   $$('[data-doc-input]', el).forEach(button => button.onclick = () => {
     const source = button.dataset.docInput;
-    Object.assign(DSG, {profile:'ctdna', src:source === 'fasta' ? 'fasta' : 'bolge',
-      region:source === 'project' ? DOC_PROJECT_REGION : source === 'bolge' ? DOC_REGION : '',
+    Object.assign(DSG, {profile:'ctdna', src:source === 'fasta' ? 'fasta' : 'bolge', custom:{}, loaded:true,
+      region:source === 'project' ? DOC_PROJECT_REGION : source === 'bolge' ? DOC_REGION : fastaRegion(DOC_FASTA) || '',
       fasta:source === 'fasta' ? DOC_FASTA : '', fname:''});
+    STATE.design = null;
     go('tasarla');
   });
 }

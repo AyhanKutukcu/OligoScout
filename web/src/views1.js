@@ -117,100 +117,313 @@ function pipeline() {
 }
 
 /* ================= PRIMER TASARLA ================= */
-const DSG = { src: 'bolge', fasta: '', fname: '', region: '', profile:'sanger' };
+// One design target: the region and, optionally, its FASTA sequence. The three tabs are only
+// ways of entering it, so switching tabs never changes what is submitted.
+const DSG_STORE = 'os-design-form';
+const DSG = { src: 'bolge', fasta: '', fname: '', region: '', profile: '', custom: {}, loaded: false };
+// Fields that follow the selected profile until the person edits them.
+const PROFILE_FIELDS = {
+  pmin: p => p.product_bp[0], pmax: p => p.product_bp[1],
+  tmin: p => p.tm_window_c[0], tmax: p => p.tm_window_c[1], topt: p => (p.tm_window_c[0] + p.tm_window_c[1]) / 2,
+  lmin: p => p.length_nt[0], lmax: p => p.length_nt[1],
+  gmin: p => Math.round(p.gc_fraction[0] * 100), gmax: p => Math.round(p.gc_fraction[1] * 100),
+};
+const FIELD_DEFAULT = {
+  tFrom:'', tTo:'', nRet:'20', fFrom:'', fTo:'', rFrom:'', rTo:'', cFrom:'', cTo:'', dtm:2, homo:4,
+  sd:-6, sd3:-5, thmin:0, hd:-6, hd3:-5, clamp:'1-3', vOn:true, vAf:'0.001', vScope:'all', sMode:'anchored',
+  na:50, mg:1.5, dntp:0.6, pnm:200, salt:'owczarzy_2008', conversion:'CT',
+};
+const DSG_FIELDS = ['tFrom','tTo','nRet','pmin','pmax','fFrom','fTo','rFrom','rTo','cFrom','cTo','tmin','topt','tmax',
+  'lmin','lmax','dtm','gmin','gmax','homo','sd','sd3','thmin','hd','hd3','clamp','vOn','vAf','vScope','sMode',
+  'na','mg','dntp','pnm','ta','salt','conversion'];
+const FIELD_LABEL = {pmin:'Ürün min', pmax:'Ürün max', tmin:'Tm min', topt:'Tm opt', tmax:'Tm max',
+  lmin:'Uzunluk min', lmax:'Uzunluk max', gmin:'GC % min', gmax:'GC % max', ta:'Ta'};
+const PROFILE_NAMES = {qpcr_sybr:'SYBR qPCR', rt_qpcr:'RT-qPCR (mRNA)', ctdna:'ctDNA / cfDNA (kısa amplikon)',
+  ddpcr:'ddPCR', sanger:'Sanger dizileme', ngs_amplicon:'NGS amplikon paneli', standard_pcr:'Standart PCR',
+  bisulfite:'Bisülfit dönüştürülmüş DNA'};
+const profileName = p => PROFILE_NAMES[p.profile] || p.description;
+const profileLabel = p => `${profileName(p)} · ${p.product_bp[0]}–${p.product_bp[1]} bp`;
+
+function fieldDefault(id) {
+  const p = PROFILES[DSG.profile];
+  if (PROFILE_FIELDS[id]) return p ? PROFILE_FIELDS[id](p) : '';
+  if (id === 'ta') return fieldValue('topt') === '' ? 60 : fieldValue('topt');
+  return FIELD_DEFAULT[id] ?? '';
+}
+function fieldValue(id) { return id in DSG.custom ? DSG.custom[id] : fieldDefault(id); }
+const sameValue = (a, b) => String(a) === String(b) || (a !== '' && b !== '' && !isNaN(+a) && +a === +b);
+
+function regionKey(value) {
+  try { return readLiveRegion(value).region; } catch { return null; }
+}
+function fastaRegion(text) {
+  const header = String(text).trim().match(/^>\s*(\S+)/);
+  return header ? regionKey(header[1]) : null;
+}
+
+function loadDesignState() {
+  if (DSG.loaded) return;
+  DSG.loaded = true;
+  try {
+    const saved = JSON.parse(localStorage.getItem(DSG_STORE) || 'null');
+    if (saved && typeof saved === 'object') {
+      for (const key of ['src', 'region', 'fasta', 'fname', 'profile']) if (typeof saved[key] === 'string') DSG[key] = saved[key];
+      if (saved.custom && typeof saved.custom === 'object') DSG.custom = saved.custom;
+    }
+  } catch {}
+  const query = new URLSearchParams(location.search);
+  if ([...query.keys()].length) {
+    DSG.custom = {};
+    if (query.has('region')) DSG.region = query.get('region');
+    if (query.has('profile')) DSG.profile = query.get('profile');
+    for (const id of DSG_FIELDS) if (query.has(id)) DSG.custom[id] = id === 'vOn' ? query.get(id) === '1' : query.get(id);
+    if (DSG.fasta && fastaRegion(DSG.fasta) !== regionKey(DSG.region)) { DSG.fasta = ''; DSG.fname = ''; }
+  }
+  if (DSG.profile && !PROFILES[DSG.profile]) DSG.profile = '';
+}
+// Kept in this browser (with the FASTA text) and in the address bar, so a design can be shared as a link.
+function saveDesignState() {
+  try { localStorage.setItem(DSG_STORE, JSON.stringify({src:DSG.src, region:DSG.region, fasta:DSG.fasta,
+    fname:DSG.fname, profile:DSG.profile, custom:DSG.custom})); } catch {}
+  if (STATE.view !== 'tasarla' || HASH_ROUTES) return;
+  const query = new URLSearchParams();
+  if (DSG.region.trim()) query.set('region', DSG.region.trim());
+  if (DSG.profile) query.set('profile', DSG.profile);
+  for (const id of DSG_FIELDS) if (id in DSG.custom) query.set(id, id === 'vOn' ? (DSG.custom[id] ? '1' : '0') : DSG.custom[id]);
+  const search = query.toString();
+  history.replaceState(null, '', location.pathname + (search ? '?' + search : ''));
+}
+
+// Number fields are text inputs so the decimal separator follows the page language
+// (1.5 in English, 1,5 in Turkish) rather than the browser's; both are accepted.
+const OPTIONAL_NUM = ['tFrom','tTo','fFrom','fTo','rFrom','rTo','cFrom','cTo'];
+const numField = (id, label, attrs, unit) => `<label class="f" for="${id}"><span>${label}${unit ? ` <em>${unit}</em>` : ''}${
+  PROFILE_FIELDS[id] || id === 'ta' ? ` <b class="custom-tag" data-custom-tag="${id}" hidden>özelleştirildi</b>` : ''}</span><input type="text" inputmode="${/step="[0-9]*\./.test(attrs) ? 'decimal' : 'numeric'}" data-num ${
+  OPTIONAL_NUM.includes(id) ? '' : 'data-required'} id="${id}" name="${id}" ${attrs.replace(/\b(min|max|step)=/g, 'data-$1=')} value="${esc(fmtNumInput(fieldValue(id)))}" autocomplete="off"></label>`;
+
 RENDER.tasarla = el => {
-  const pr = PROFILES[DSG.profile];
+  loadDesignState();
+  const ready = Boolean(PROFILES[DSG.profile]);
+  const opt = (id, value, label) => `<option value="${value}" ${String(fieldValue(id)) === String(value) ? 'selected' : ''}>${label}</option>`;
   el.innerHTML = `
-  <div style="display:grid;grid-template-columns:minmax(0,410px) minmax(0,1fr);gap:18px;align-items:start" id="dgrid">
-    <form class="card" id="dform" autocomplete="off">
+  <div style="display:grid;grid-template-columns:minmax(0,430px) minmax(0,1fr);gap:18px;align-items:start" id="dgrid">
+    <form class="card" id="dform" autocomplete="off" novalidate>
       <div class="fsec"><h3><span class="n">1</span>PCR şablonu</h3>
-        <div class="seg" id="srcSeg" style="margin-bottom:12px">
-          <button type="button" data-src="bolge">Genomik bölge</button><button type="button" data-src="fasta">FASTA / dizi</button><button type="button" data-src="dosya">Dosya</button></div>
-        <div data-pane="bolge"><label class="f"><span>Bölge <em>chrom:başlangıç-bitiş (1-tabanlı)</em></span><input type="text" id="gregion" value="${esc(DSG.region)}"></label>
-          <p class="tiny faint" style="margin:6px 0 0">Yerel modda GRCh38.p14 üzerindeki 1–22, X veya Y kromozomundan en fazla 5.000 baz seçin.</p></div>
-        <div data-pane="fasta"><label class="f"><span>Dizi <em>Canlı modda GRCh38 koordinatlı FASTA</em></span><textarea id="fasta" spellcheck="false" placeholder="Koordinat başlıklı FASTA girin">${esc(DSG.fasta)}</textarea></label>
-          </div>
-        <div data-pane="dosya"><label class="f"><span>FASTA dosyası <em>.fa .fasta .txt</em></span><input type="file" id="ffile" accept=".fa,.fasta,.fna,.txt,text/plain"></label><div class="tiny faint" id="fname" style="margin-top:6px">${esc(DSG.fname)}</div></div>
-        <div class="fgrid c3" style="margin-top:12px"><label class="f"><span>Aralık başı</span><input type="number" id="tFrom" placeholder="1"></label><label class="f"><span>Aralık sonu</span><input type="number" id="tTo" placeholder="son"></label><label class="f"><span>En fazla çift</span><select id="nRet"><option>10</option><option selected>20</option><option>50</option></select></label></div>
-        <div class="tiny faint" id="tplInfo" style="margin-top:8px"></div>
+        <div class="active-target" id="activeTarget" aria-live="polite"></div>
+        <div class="seg" id="srcSeg" role="tablist" aria-label="Şablon girişi" style="margin:10px 0 12px">
+          <button type="button" role="tab" id="tab-bolge" aria-controls="pane-bolge" data-src="bolge">Genomik bölge</button><button type="button" role="tab" id="tab-fasta" aria-controls="pane-fasta" data-src="fasta">FASTA (koordinatlı)</button><button type="button" role="tab" id="tab-dosya" aria-controls="pane-dosya" data-src="dosya">Dosya</button></div>
+        <div role="tabpanel" id="pane-bolge" aria-labelledby="tab-bolge" data-pane="bolge">
+          <label class="f" for="gregion"><span>Bölge <em>kromozom:başlangıç-bitiş (1 tabanlı)</em></span><input type="text" id="gregion" placeholder="chr22:20000551-20000870" value="${esc(DSG.region)}" spellcheck="false"></label>
+          <p class="tiny faint" style="margin:6px 0 0">GRCh38.p14 üzerindeki 1–22, X veya Y kromozomundan en fazla 5.000 baz seçin.</p>
+          <button type="button" class="btn sm" id="fetchSeq" style="margin-top:8px" ${liveReady() ? '' : 'hidden'}>Referanstan diziyi getir</button></div>
+        <div role="tabpanel" id="pane-fasta" aria-labelledby="tab-fasta" data-pane="fasta"><label class="f" for="fasta"><span>FASTA <em>başlık GRCh38 koordinatı olmalı</em></span><textarea id="fasta" spellcheck="false" placeholder="&gt;chr22:20000551-20000870&#10;GCTCTTGAGGGCTGGTTTACCAGGA…">${esc(DSG.fasta)}</textarea></label>
+          <p class="tiny faint" style="margin:6px 0 0">Başlıktaki koordinat bölge alanına aktarılır ve dizi referansla karşılaştırılır. Koordinatsız dizi kabul edilmez: genom taramasında beklenen ürün bu koordinatla tanınır.</p></div>
+        <div role="tabpanel" id="pane-dosya" aria-labelledby="tab-dosya" data-pane="dosya"><label class="f" for="ffile"><span>FASTA dosyası <em>.fa .fasta .txt</em></span><input type="file" id="ffile" accept=".fa,.fasta,.fna,.txt,text/plain"></label><div class="tiny faint" id="fname" style="margin-top:6px">${esc(DSG.fname)}</div>
+          <p class="tiny faint" style="margin:6px 0 0">Dosyanın içeriği FASTA sekmesine aktarılır.</p></div>
+        <div class="tiny faint" id="tplNote" aria-live="polite" style="margin-top:6px"></div>
       </div>
-      <div class="fsec"><h3><span class="n">2</span>Ürün ve primer konumu</h3>
-        <div class="fgrid" style="grid-template-columns:1fr 1fr"><label class="f"><span>Ürün min <em>bp</em></span><input type="number" id="pmin" value="${pr.product_bp[0]}"></label><label class="f"><span>Ürün max <em>bp</em></span><input type="number" id="pmax" value="${pr.product_bp[1]}"></label></div>
-        <div class="fgrid" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:12px">
-          <label class="f"><span>F başı</span><input type="number" id="fFrom"></label><label class="f"><span>F sonu</span><input type="number" id="fTo"></label>
-          <label class="f"><span>R başı</span><input type="number" id="rFrom"></label><label class="f"><span>R sonu</span><input type="number" id="rTo"></label></div>
-        <div class="fgrid" style="grid-template-columns:1fr 1fr;margin-top:12px"><label class="f"><span>Hedef bölge başı <em>ürün kapsamalı</em></span><input type="number" id="cFrom"></label><label class="f"><span>Hedef bölge sonu</span><input type="number" id="cTo"></label></div>
-        <p class="tiny faint" style="margin:8px 0 0">Konumlar seçilen şablon içinde 1 tabanlıdır. Genomik bölge seçildiğinde 1, o bölgenin ilk bazıdır. Boş alan kısıt koymaz.</p>
+      <div class="fsec"><h3><span class="n">2</span>Uygulama profili</h3>
+        <label class="f" for="prof"><span>Profil <em>ürün boyu, Tm ve primer kısıtlarını belirler</em></span><select id="prof" required>
+          <option value="" disabled ${ready ? '' : 'selected'}>Profil seçin…</option>${(D.app_profiles||[]).map(p => `<option value="${p.profile}" ${p.profile===DSG.profile?'selected':''}>${esc(profileLabel(p))}</option>`).join('')}</select></label>
+        <label class="f" id="convField" for="conversion" style="margin-top:10px" ${DSG.profile === 'bisulfite' && LIVE.mode !== 'file' ? '' : 'hidden'}><span>Bisülfit dönüşümü</span><select id="conversion">${opt('conversion','CT','CT (üst iplik)')}${opt('conversion','GA','GA (alt iplik)')}</select></label>
+        <div id="profNote" aria-live="polite"></div>
       </div>
-      <div class="fsec"><h3><span class="n">3</span>Primer parametreleri</h3>
-        <label class="f" style="margin-bottom:12px"><span>Uygulama profili</span><select id="prof">${(D.app_profiles||[]).map(p => `<option value="${p.profile}" ${p.profile===DSG.profile?'selected':''}>${p.profile} — ${esc(p.description)}</option>`).join('')}</select></label>
-        <label class="f" id="convField" hidden><span>Bisülfit dönüşümü</span><select id="conversion"><option value="CT">CT</option><option value="GA">GA</option></select></label>
+      <fieldset id="profDeps" class="plain-fieldset" ${ready ? '' : 'disabled'}>
+        <p class="note tiny" id="profHint" ${ready ? 'hidden' : ''} style="margin:12px 18px 0">${ic('info')}<span>Ürün, primer ve reaksiyon alanları profil seçilince açılır.</span></p>
+      <div class="fsec"><h3><span class="n">3</span>Ürün ve primer konumu</h3>
+        <div class="fgrid" style="grid-template-columns:1fr 1fr">${numField('pmin','Ürün min','min="20" max="5000" step="1"','bp')}${numField('pmax','Ürün max','min="20" max="5000" step="1"','bp')}</div>
+        <details style="margin-top:12px" ${['tFrom','tTo','fFrom','fTo','rFrom','rTo','cFrom','cTo'].some(id => id in DSG.custom) ? 'open' : ''}><summary class="small" style="cursor:pointer;font-weight:600">Konum kısıtları (isteğe bağlı)</summary>
+          <p class="tiny faint" id="posHelp" style="margin:8px 0 10px"></p>
+          <div class="fgrid" style="grid-template-columns:1fr 1fr">${numField('tFrom','Tasarım aralığı başı','min="1" max="5000" step="1"')}${numField('tTo','Tasarım aralığı sonu','min="1" max="5000" step="1"')}</div>
+          <div class="fgrid" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-top:12px">
+            ${numField('fFrom','F başı','min="1" max="5000" step="1"')}${numField('fTo','F sonu','min="1" max="5000" step="1"')}${numField('rFrom','R başı','min="1" max="5000" step="1"')}${numField('rTo','R sonu','min="1" max="5000" step="1"')}</div>
+          <div class="fgrid" style="grid-template-columns:1fr 1fr;margin-top:12px">${numField('cFrom','Kapsanacak hedef başı','min="1" max="5000" step="1"')}${numField('cTo','Kapsanacak hedef sonu','min="1" max="5000" step="1"')}</div>
+        </details>
+      </div>
+      <div class="fsec"><h3><span class="n">4</span>Primer parametreleri</h3>
         <div class="fgrid" style="grid-template-columns:repeat(3,minmax(0,1fr))">
-          <label class="f"><span>Tm min</span><input type="number" step="0.5" id="tmin" value="${pr.tm_window_c[0]}"></label><label class="f"><span>Tm opt</span><input type="number" step="0.5" id="topt" value="${(pr.tm_window_c[0] + pr.tm_window_c[1]) / 2}"></label><label class="f"><span>Tm max</span><input type="number" step="0.5" id="tmax" value="${pr.tm_window_c[1]}"></label>
-          <label class="f"><span>Uzunluk min</span><input type="number" id="lmin" value="${pr.length_nt[0]}"></label><label class="f"><span>Uzunluk max</span><input type="number" id="lmax" value="${pr.length_nt[1]}"></label><label class="f"><span>maks ΔTm</span><input type="number" step="0.5" id="dtm" value="2"></label>
-          <label class="f"><span>GC % min</span><input type="number" id="gmin" value="${pr.gc_fraction[0]*100}"></label><label class="f"><span>GC % max</span><input type="number" id="gmax" value="${pr.gc_fraction[1]*100}"></label><label class="f"><span>maks homopolimer</span><input type="number" id="homo" value="4"></label></div>
+          ${numField('tmin','Tm min','min="40" max="80" step="0.5"','°C')}${numField('topt','Tm opt','min="40" max="80" step="0.5"','°C')}${numField('tmax','Tm max','min="40" max="80" step="0.5"','°C')}
+          ${numField('lmin','Uzunluk min','min="12" max="40" step="1"','nt')}${numField('lmax','Uzunluk max','min="12" max="40" step="1"','nt')}${numField('dtm','maks ΔTm','min="0" max="10" step="0.5"','°C')}
+          ${numField('gmin','GC % min','min="0" max="100" step="1"')}${numField('gmax','GC % max','min="0" max="100" step="1"')}${numField('homo','maks homopolimer','min="2" max="10" step="1"','nt')}</div>
         <details style="margin-top:12px"><summary class="small" style="cursor:pointer;font-weight:600">Dimer ve clamp eşikleri (design.py)</summary>
           <div class="fgrid" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:10px">
-            <label class="f"><span>self ΔG</span><input type="number" step="0.5" id="sd" value="-6"></label><label class="f"><span>self 3′ ΔG</span><input type="number" step="0.5" id="sd3" value="-5"></label><label class="f"><span>θ(Ta) min</span><input type="number" step="0.05" id="thmin" value="0"></label>
-            <label class="f"><span>hetero ΔG</span><input type="number" step="0.5" id="hd" value="-6"></label><label class="f"><span>hetero 3′ ΔG</span><input type="number" step="0.5" id="hd3" value="-5"></label><label class="f"><span>clamp min/max</span><input type="text" id="clamp" value="1-3"></label></div></details>
+            ${numField('sd','self ΔG','min="-30" max="0" step="0.5"','kcal/mol')}${numField('sd3','self 3′ ΔG','min="-30" max="0" step="0.5"','kcal/mol')}${numField('thmin','θ(Ta) min','min="0" max="1" step="0.05"','0 = kapalı')}
+            ${numField('hd','hetero ΔG','min="-30" max="0" step="0.5"','kcal/mol')}${numField('hd3','hetero 3′ ΔG','min="-30" max="0" step="0.5"','kcal/mol')}<label class="f" for="clamp"><span>GC clamp <em>min-max, son 5 nt</em></span><input type="text" id="clamp" name="clamp" pattern="[0-5]\\s*[-–]\\s*[0-5]" value="${esc(fieldValue('clamp'))}"></label></div>
+          <p class="tiny faint" style="margin:8px 0 0">ΔG eşiklerinden daha kararlı (daha negatif) dimer veren adaylar elenir. θ(Ta) min, adayın Ta'da hedefe bağlı kesrinin alt sınırıdır; 0 bu filtreyi kapatır.</p></details>
       </div>
-      <div class="fsec" id="varSec"><h3><span class="n">4</span>Varyant farkındalığı <span class="tag">SNPCheck</span></h3>
-        <label class="switch"><input type="checkbox" id="vOn" checked> gnomAD varyantı taşıyan adayları ele</label>
-        <div class="fgrid" style="grid-template-columns:1fr 1fr;margin-top:12px"><label class="f"><span>AF eşiği</span><select id="vAf"><option value="0.01">≥ %1 (yaygın)</option><option value="0.001" selected>≥ %0,1</option><option value="0.0001">≥ %0,01</option></select></label>
-          <label class="f"><span>Kapsam</span><select id="vScope"><option value="3p">yalnız 3′ son 5 nt</option><option value="all" selected>tüm bağlanma yeri</option></select></label></div>
-        <p class="tiny faint" style="margin:8px 0 0" id="varNote">Elenen aday VAR-02 (3′ penceresi) ya da VAR-03 (gövde) koduyla kaydedilir.</p>
-        <div style="margin-top:12px"><label class="f"><span>Genom özgüllük taraması</span><select id="sMode"><option value="anchored" selected>Hızlı · tam 12-nt 3′ çapa</option><option value="sensitive">Hassas · Primer-BLAST kuralı (son 5 nt içinde en fazla 1 uyumsuzluk)</option></select></label></div></div>
-      <div class="fsec"><h3><span class="n">5</span>Reaksiyon koşulları <span class="tag">COND</span></h3>
-        <div class="fgrid" style="grid-template-columns:repeat(3,minmax(0,1fr))"><label class="f"><span>Na⁺/K⁺ mM</span><input type="number" step="1" id="na" value="50"></label><label class="f"><span>Mg²⁺ mM</span><input type="number" step="0.1" id="mg" value="1.5"></label><label class="f"><span>dNTP mM</span><input type="number" step="0.1" id="dntp" value="0.6"></label>
-          <label class="f"><span>Primer nM</span><input type="number" id="pnm" value="200"></label><label class="f"><span>Ta °C</span><input type="number" step="0.5" id="ta" value="60"></label><label class="f"><span>Tuz modeli</span><select id="salt"><option value="owczarzy_2008">Owczarzy 2008</option><option value="owczarzy_2004">Owczarzy 2004</option><option value="von_ahsen_2001">von Ahsen 2001</option></select></label></div>
+      <div class="fsec" id="varSec"><h3><span class="n">5</span>Varyant ve özgüllük <span class="tag">SNPCheck</span></h3>
+        <label class="switch" for="vOn"><input type="checkbox" id="vOn" ${fieldValue('vOn') ? 'checked' : ''}> gnomAD varyantı taşıyan adayları ele</label>
+        <div class="fgrid" style="grid-template-columns:1fr 1fr;margin-top:12px"><label class="f" for="vAf"><span>AF eşiği</span><select id="vAf">${opt('vAf','0.01','≥ %1 (yaygın)')}${opt('vAf','0.001','≥ %0,1')}${opt('vAf','0.0001','≥ %0,01')}</select></label>
+          <label class="f" for="vScope"><span>Kapsam</span><select id="vScope">${opt('vScope','3p','yalnız 3′ son 5 nt')}${opt('vScope','all','tüm bağlanma yeri')}</select></label></div>
+        <p class="tiny faint" style="margin:8px 0 0" id="varNote">Filtre, seçilen bölge için gnomAD API veya önbellek verisi bulunduğunda uygulanır. Elenen aday VAR-02 (3′ penceresi) ya da VAR-03 (gövde) koduyla kaydedilir.</p>
+        <div style="margin-top:12px"><label class="f" for="sMode"><span>Genom özgüllük taraması</span><select id="sMode">${opt('sMode','anchored','Hızlı · tam 12-nt 3′ çapa')}${opt('sMode','sensitive','Hassas · Primer-BLAST kuralı (son 5 nt içinde en fazla 1 uyumsuzluk)')}</select></label></div></div>
+      <div class="fsec"><h3><span class="n">6</span>Reaksiyon koşulları <span class="tag">COND</span></h3>
+        <div class="fgrid" style="grid-template-columns:repeat(3,minmax(0,1fr))">${numField('na','Na⁺/K⁺','min="0" max="1000" step="1"','mM')}${numField('mg','Mg²⁺','min="0" max="20" step="0.1"','mM')}${numField('dntp','dNTP','min="0" max="10" step="0.1"','mM')}
+          ${numField('pnm','Primer','min="1" max="10000" step="1"','nM')}${numField('ta','Ta','min="40" max="80" step="0.5"','°C')}<label class="f" for="salt"><span>Tuz modeli</span><select id="salt">${opt('salt','owczarzy_2008','Owczarzy 2008')}${opt('salt','owczarzy_2004','Owczarzy 2004')}${opt('salt','von_ahsen_2001','von Ahsen 2001')}</select></label></div>
+        <p class="tiny faint" style="margin:8px 0 0">Ta, siz değiştirene kadar Tm opt değerini izler.</p>
         <div class="note" style="margin-top:12px" id="freeMg"></div>
       </div>
-      <div class="fsec" style="display:flex;gap:10px;align-items:center;position:sticky;bottom:0;background:var(--panel);border-radius:0 0 var(--r) var(--r)"><button class="btn pri" type="submit" id="goBtn" style="flex:1;justify-content:center;padding:11px">${ic('design')} Primer tasarla</button><button class="btn" type="button" id="resetBtn">Sıfırla</button></div>
+      </fieldset>
+      <div class="fsec design-submit"><label class="f" for="nRet" style="width:118px"><span>Gösterilecek çift</span><select id="nRet">${opt('nRet','10','10')}${opt('nRet','20','20')}${opt('nRet','50','50')}</select></label>
+        <button class="btn pri" type="submit" id="goBtn">${ic('design')} Primer tasarla</button>
+        <div class="design-submit-tools"><button class="btn sm" type="button" id="linkBtn">Bağlantıyı kopyala</button><button class="btn sm" type="button" id="resetBtn">Sıfırla</button></div></div>
     </form>
     <div id="dres" style="min-width:0"></div>
   </div>`;
   if (innerWidth < 1100) $('#dgrid', el).style.gridTemplateColumns = 'minmax(0,1fr)';
-  const setSrc = s => { DSG.src = s; $$('#srcSeg button', el).forEach(b => b.setAttribute('aria-pressed', b.dataset.src === s)); $$('[data-pane]', el).forEach(p => p.hidden = p.dataset.pane !== s);
-    $('#vOn', el).disabled = LIVE.mode === 'file' && s !== 'bolge';
-    $('#varNote', el).textContent = 'Filtre, seçilen bölge için gnomAD API veya önbellek verisi bulunduğunda uygulanır.';
-    tplInfo();
-  };
-  $('#srcSeg', el).addEventListener('click', e => { const b = e.target.closest('button'); if (b) setSrc(b.dataset.src); });
-  const tplInfo = () => {
-    if (LIVE.mode !== 'file') {
-      const info = $('#tplInfo', el);
-      try {
-        const region = liveDesignTemplate();
-        info.textContent = region.region + ' · ' + ni(region.size) + ' bp · GRCh38.p14';
-      } catch (error) { info.textContent = error.message; }
-      return;
+  const form = $('#dform', el);
+  const input = id => $('#' + id, el);
+
+  const markCustom = () => $$('[data-custom-tag]', el).forEach(tag => { tag.hidden = !(tag.dataset.customTag in DSG.custom); });
+  const updateTarget = () => {
+    const box = input('activeTarget');
+    const key = regionKey(DSG.region);
+    const fromFasta = DSG.fasta.trim() && fastaRegion(DSG.fasta) === key;
+    if (key) {
+      const size = readLiveRegion(key).size;
+      box.className = 'active-target ok';
+      box.innerHTML = `<span class="faint">Aktif hedef</span> <b class="mono">${esc(key)}</b> <span>· ${ni(size)} bp · GRCh38.p14</span>${fromFasta ? ' <span class="tag">dizi FASTA’dan</span>' : ''}`;
+      input('tTo').placeholder = String(size);
+      const [chrom, first] = key.split(/[:-]/);
+      input('posHelp').innerHTML = `Konumlar seçilen şablon içinde 1 tabanlıdır: 1 = <span class="mono">${esc(chrom)}:${ni(first)}</span>, ${ni(size)} = şablonun son bazı. Tasarım aralığı, adayların aranacağı alt bölgeyi daraltır; boş bırakılan alan kısıt koymaz.`;
+    } else {
+      box.className = 'active-target' + (DSG.region.trim() ? ' bad' : '');
+      box.innerHTML = DSG.region.trim()
+        ? `<span class="faint">Aktif hedef</span> <span>Bölgeyi kromozom:başlangıç-bitiş biçiminde girin.</span>`
+        : `<span class="faint">Aktif hedef</span> <span>Henüz yok. Bölge girin ya da koordinatlı FASTA yapıştırın.</span>`;
+      input('tTo').placeholder = '';
+      input('posHelp').textContent = 'Konumlar seçilen şablon içinde 1 tabanlıdır. Tasarım aralığı, adayların aranacağı alt bölgeyi daraltır; boş bırakılan alan kısıt koymaz.';
     }
-    const t = currentTemplate(true); $('#tplInfo', el).innerHTML = t.err ? `<span style="color:var(--fail)">${esc(t.err)}</span>` : `<b class="mono">${t.seq.length.toLocaleString(numLocale())} bp</b> · GC ${pct(OS.gcf(t.seq)*100,1)} · ${(t.seq.match(/[^ACGT]/g)||[]).length} belirsiz baz${t.range ? ` · aralık <span class="mono">${t.range[0]+1}–${t.range[1]}</span>` : ''}`; };
-  ['fasta','gregion','tFrom','tTo'].forEach(id => $('#'+id, el).addEventListener('input', () => { if (id === 'fasta') DSG.fasta = $('#fasta', el).value; if (id === 'gregion') DSG.region = $('#gregion', el).value; tplInfo(); }));
-  $('#ffile', el).addEventListener('change', e => { const f = e.target.files[0]; if (!f) return; if (f.size > 100000) { $('#fname', el).textContent = 'FASTA dosyası 100 KB sınırını aşıyor.'; return; } const rd = new FileReader(); rd.onload = () => { DSG.fasta = String(rd.result); DSG.fname = f.name + ' · ' + f.size.toLocaleString(numLocale()) + ' bayt'; $('#fname', el).textContent = DSG.fname; $('#fasta', el).value = DSG.fasta; tplInfo(); }; rd.readAsText(f); });
-  $('#prof', el).addEventListener('change', () => { const p = PROFILES[$('#prof', el).value]; if (!p) return; DSG.profile = p.profile;
-    $('#convField', el).hidden = p.profile !== 'bisulfite' || LIVE.mode === 'file';
-    $('#pmin', el).value = p.product_bp[0]; $('#pmax', el).value = p.product_bp[1]; $('#tmin', el).value = p.tm_window_c[0]; $('#tmax', el).value = p.tm_window_c[1]; $('#topt', el).value = (p.tm_window_c[0] + p.tm_window_c[1]) / 2;
-    $('#lmin', el).value = p.length_nt[0]; $('#lmax', el).value = p.length_nt[1]; $('#gmin', el).value = p.gc_fraction[0]*100; $('#gmax', el).value = p.gc_fraction[1]*100; });
-  const fm = () => { const mg = +$('#mg', el).value, dn = +$('#dntp', el).value, f = mg - dn; const n = $('#freeMg', el);
+  };
+  const setSrc = s => {
+    DSG.src = s;
+    $$('#srcSeg button', el).forEach(b => { const on = b.dataset.src === s; b.setAttribute('aria-pressed', on); b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
+    $$('[data-pane]', el).forEach(p => p.hidden = p.dataset.pane !== s);
+    saveDesignState();
+  };
+  const note = text => { input('tplNote').textContent = text || ''; };
+  $('#srcSeg', el).addEventListener('click', e => { const b = e.target.closest('button'); if (b) setSrc(b.dataset.src); });
+  $('#srcSeg', el).addEventListener('keydown', e => {
+    if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    const tabs = $$('#srcSeg button', el); const i = tabs.findIndex(b => b.dataset.src === DSG.src);
+    const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length]; setSrc(next.dataset.src); next.focus();
+  });
+  input('gregion').addEventListener('input', () => {
+    DSG.region = input('gregion').value;
+    clearFieldError(el, 'gregion');
+    if (DSG.fasta.trim() && fastaRegion(DSG.fasta) !== regionKey(DSG.region)) {
+      DSG.fasta = ''; DSG.fname = ''; input('fasta').value = ''; input('fname').textContent = '';
+      note('FASTA girdisi yeni bölgeyle eşleşmediği için temizlendi.');
+    } else note('');
+    updateTarget(); saveDesignState();
+  });
+  input('fasta').addEventListener('input', () => {
+    DSG.fasta = input('fasta').value;
+    clearFieldError(el, 'fasta');
+    const key = fastaRegion(DSG.fasta);
+    if (key && key !== regionKey(DSG.region)) { DSG.region = key; input('gregion').value = key; note('Bölge, FASTA başlığından güncellendi.'); }
+    updateTarget(); saveDesignState();
+  });
+  input('ffile').addEventListener('change', e => { const f = e.target.files[0]; if (!f) return;
+    if (f.size > 100000) { input('fname').textContent = 'FASTA dosyası 100 KB sınırını aşıyor.'; return; }
+    const rd = new FileReader(); rd.onload = () => {
+      DSG.fname = f.name + ' · ' + f.size.toLocaleString(numLocale()) + ' bayt'; input('fname').textContent = DSG.fname;
+      input('fasta').value = String(rd.result); input('fasta').dispatchEvent(new Event('input')); setSrc('fasta');
+    }; rd.readAsText(f); });
+  input('fetchSeq').addEventListener('click', async () => {
+    const key = regionKey(DSG.region);
+    if (!key) { showFieldError(el, 'gregion', 'Bölgeyi kromozom:başlangıç-bitiş biçiminde girin.'); return; }
+    const button = input('fetchSeq'); button.disabled = true;
+    try {
+      const data = await liveRequest('/api/sequence?region=' + encodeURIComponent(key));
+      DSG.fasta = `>${data.region}\n` + data.sequence.match(/.{1,60}/g).join('\n'); DSG.fname = '';
+      input('fasta').value = DSG.fasta; note(`Dizi referanstan alındı (${ni(data.sequence.length)} bp). FASTA sekmesinde görebilirsiniz.`);
+      updateTarget(); saveDesignState();
+    } catch (error) { showFieldError(el, 'gregion', error.message); }
+    finally { button.disabled = false; }
+  });
+
+  const setValue = (id, value) => { const e = input(id); if (e.type === 'checkbox') e.checked = Boolean(value); else e.value = e.hasAttribute('data-num') ? fmtNumInput(value) : value; };
+  const applyProfile = () => {
+    const p = PROFILES[DSG.profile]; if (!p) return;
+    for (const id of Object.keys(PROFILE_FIELDS)) if (!(id in DSG.custom)) setValue(id, fieldDefault(id));
+    if (!('ta' in DSG.custom)) setValue('ta', fieldDefault('ta'));
+    input('convField').hidden = p.profile !== 'bisulfite' || LIVE.mode === 'file';
+    input('profDeps').disabled = false; input('profHint').hidden = true;
+    const kept = [...Object.keys(PROFILE_FIELDS), 'ta'].filter(id => id in DSG.custom);
+    input('profNote').innerHTML = kept.length ? `<div class="note" style="margin-top:10px">${ic('info')}<div><span>Elle değiştirdiğiniz alanlar korundu:</span> ${kept.map(id => `<span>${FIELD_LABEL[id]}</span> <b class="mono">${esc(fmtNumInput(DSG.custom[id]))}</b>`).join(', ')} <button type="button" class="btn sm" id="useProfile">Profil değerlerini kullan</button></div></div>` : '';
+    const reset = $('#useProfile', el);
+    if (reset) reset.onclick = () => { for (const id of kept) delete DSG.custom[id]; applyProfile(); markCustom(); saveDesignState(); };
+    updateGo();
+  };
+  input('prof').addEventListener('change', () => { DSG.profile = input('prof').value; clearFieldError(el, 'prof'); applyProfile(); markCustom(); saveDesignState(); });
+  form.addEventListener('input', e => fieldChanged(e.target));
+  form.addEventListener('change', e => fieldChanged(e.target));
+  function fieldChanged(target) {
+    const id = target.id;
+    if (!DSG_FIELDS.includes(id)) return;
+    clearFieldError(el, id);
+    let value = target.type === 'checkbox' ? target.checked : target.value;
+    if (target.hasAttribute('data-num') && Number.isFinite(parseNum(value))) value = String(parseNum(value));
+    if (sameValue(value, fieldDefault(id))) delete DSG.custom[id]; else DSG.custom[id] = value;
+    if (id === 'topt' && !('ta' in DSG.custom)) setValue('ta', fieldDefault('ta'));
+    if (id === 'mg' || id === 'dntp') fm();
+    markCustom(); saveDesignState();
+  }
+  const fm = () => { const mg = parseNum(input('mg').value) || 0, dn = parseNum(input('dntp').value) || 0, f = mg - dn; const n = input('freeMg');
     n.className = 'note' + (f <= 0 ? ' warn' : ''); n.innerHTML = `${ic(f <= 0 ? 'warn' : 'info')}<div>Serbest Mg²⁺ <b class="mono">${nf(Math.max(0,f),2)} mM</b> = max(0, [Mg] − [dNTP]) <span class="faint">(COND-02)</span>${f <= 0 ? ' — dNTP tüm Mg²⁺’u bağlıyor; tuz düzeltmesi tek değerlikliye düşer.' : ''}</div>`; };
-  ['mg','dntp'].forEach(id => $('#'+id, el).addEventListener('input', fm)); fm();
-  $('#resetBtn', el).onclick = () => {
-    Object.assign(DSG, {src:'bolge', region:'', fasta:'', fname:'', profile:'sanger'});
-    LIVE.errors.delete('design');
+  fm();
+  const updateGo = () => { input('goBtn').disabled = LIVE.pending.has('design') || !liveReady() || !PROFILES[DSG.profile]; };
+  input('resetBtn').onclick = () => {
+    Object.assign(DSG, {src:'bolge', region:'', fasta:'', fname:'', profile:'', custom:{}});
+    try { localStorage.removeItem(DSG_STORE); } catch {}
+    if (!HASH_ROUTES) history.replaceState(null, '', location.pathname);
+    LIVE.errors.delete('design'); STATE.design = null;
     rerender();
   };
-  const form = $('#dform', el);
-  $('#goBtn', el).disabled = LIVE.pending.has('design') || !liveReady();
+  input('linkBtn').onclick = async () => {
+    saveDesignState();
+    try { await navigator.clipboard.writeText(location.href); note('Bağlantı kopyalandı. FASTA metni bağlantıya eklenmez; bölge, profil ve değiştirdiğiniz alanlar eklenir.'); }
+    catch { note(location.href); }
+  };
+  updateGo();
   form.insertAdjacentHTML('beforeend', jobNotice('design') + (!liveReady() ? liveNote(localAvailability()) : ''));
   form.addEventListener('submit', e => {
     e.preventDefault();
     if (liveReady()) submitLiveDesign(el);
   });
   setSrc(DSG.src);
+  updateTarget(); markCustom();
+  if (PROFILES[DSG.profile]) applyProfile();
+  saveDesignState();
   if (STATE.design) showDesign(el, STATE.design);
   else if (!LIVE.pending.has('design')) $('#dres', el).innerHTML = designIntro();
+  else $('#dres', el).innerHTML = jobNotice('design');
 };
+// Field errors are shown beside the field, which is focused and scrolled into view.
+function showFieldError(root, id, message) {
+  const field = $('#' + id, root);
+  if (!field) return false;
+  const pane = field.closest('[data-pane]');
+  if (pane && pane.hidden) $(`#srcSeg button[data-src="${pane.dataset.pane}"]`, root)?.click();
+  const details = field.closest('details'); if (details) details.open = true;
+  clearFieldError(root, id);
+  field.setAttribute('aria-invalid', 'true');
+  field.classList.add('invalid');
+  const box = document.createElement('div');
+  box.className = 'field-error'; box.id = id + '-error'; box.setAttribute('role', 'alert'); box.textContent = message;
+  (field.closest('label') || field).insertAdjacentElement('afterend', box);
+  field.setAttribute('aria-describedby', box.id);
+  field.focus({preventScroll:true});
+  field.scrollIntoView({block:'center', behavior:'smooth'});
+  return true;
+}
+function clearFieldError(root, id) {
+  const field = $('#' + id, root);
+  if (!field) return;
+  field.removeAttribute('aria-invalid'); field.classList.remove('invalid'); field.removeAttribute('aria-describedby');
+  $('#' + id + '-error', root)?.remove();
+}
 function parseFasta(txt) { const lines = String(txt).split(/\r?\n/); let name = ''; const seq = [];
   for (const l of lines) { if (l.startsWith('>')) { if (!name) name = l.slice(1).trim(); else break; } else seq.push(l); }
   return {name, seq: seq.join('').replace(/[\s\d]/g, '').toUpperCase().replace(/U/g, 'T')}; }
@@ -239,7 +452,7 @@ function designIntro() {
     </div></div>`;
 }
 function readCons(el) {
-  const v = id => +$('#'+id, el).value; const cl = ($('#clamp', el).value || '1-3').split(/[-–,]/).map(Number);
+  const v = id => parseNum($('#'+id, el).value); const cl = ($('#clamp', el).value || '1-3').split(/[-–,]/).map(Number);
   return {length_min:v('lmin'), length_max:v('lmax'), tm_min:v('tmin'), tm_max:v('tmax'), tm_opt:v('topt'), gc_min:v('gmin')/100, gc_max:v('gmax')/100,
     max_homopolymer:v('homo'), max_repeat_units:4, gc_clamp_min:cl[0] ?? 1, gc_clamp_max:cl[1] ?? 3, self_dimer_dg:v('sd'), self_dimer3p_dg:v('sd3'),
     hetero_dimer_dg:v('hd'), hetero_dimer3p_dg:v('hd3'), product_min:v('pmin'), product_max:v('pmax'), max_delta_tm:v('dtm'), max_pairs:2000, theta_min:v('thmin'), salt_model:$('#salt', el).value};
@@ -251,8 +464,8 @@ function showDesign(el, S) {
   const {screening, counts} = result;
   const rejections = Object.entries(result.rejections).sort((a, b) => b[1] - a[1]);
   const status = screening.scanned
-    ? `${ni(screening.scanned)} aday tarandı · ${ni(screening.rejected)} aday elendi`
-    : 'Ön filtreleri geçen aday yok.';
+    ? `Sıralamadaki ilk ${ni(screening.scanned)} aday 24 kromozomda tarandı: ${ni(screening.passed ?? screening.scanned - screening.rejected)} tanesi tek ürün verdi, ${ni(screening.rejected)} tanesi hedef dışı ürün ya da fazladan bağlanma yeri nedeniyle elendi.`
+    : 'Genom taramasına aday kalmadı.';
   const coverage = result.variant_coverage
     ? result.variant_source + (result.variant_filter ? ' · AF filtresi uygulandı' : ' · varyant kanıtları kaydedildi')
     : result.variant_reason || 'Dönüştürülmüş referans için varyant filtresi uygulanmadı.';
@@ -262,19 +475,20 @@ function showDesign(el, S) {
   if (!pms.length) {
     res.innerHTML = `<div class="stack">
       <div class="card"><div class="bd"><h2>Özgüllük filtresinden geçen çift bulunamadı</h2>
-      <p class="small muted">${esc(status)} · ${esc(coverage)}</p>${limits}</div></div>${rejectionPanel}</div>`;
+      <ul class="design-summary small muted"><li>${ni(counts.pairs)} aday çift tasarım filtrelerini geçti.</li><li>${esc(status)}</li><li>${esc(coverage)}</li></ul>${limits}</div></div>${rejectionPanel}</div>`;
     return;
   }
   res.innerHTML = `<div class="stack">
     <div class="card"><div class="hd"><h2>Özgüllüğü doğrulanan çiftler</h2><span class="sp"></span>${copyBtn(panelTSV(pms), 'Panel TSV kopyala')}</div>
-      <div class="bd"><b>${pms.length} çift</b><p class="small muted">${esc(status)} · ${ni(counts.pairs)} tasarım adayı · ${nf(ms / 1000, 1)} sn</p>
-        <p class="small muted">${esc(coverage)}</p>${limits}
+      <div class="bd"><b>${pms.length} çift</b> <span class="small muted">· ${nf(ms / 1000, 1)} sn</span>
+        <ul class="design-summary small muted"><li>${ni(counts.pairs)} aday çift tasarım filtrelerini geçti.</li><li>${esc(status)}</li>${
+          screening.held_for_diversity ? `<li>Aynı primeri paylaşan ${ni(screening.held_for_diversity)} çift, sonuçlar çeşitli olsun diye listeye alınmadı (primer başına en fazla ${screening.max_pairs_per_primer} çift).</li>` : ''}<li>${esc(coverage)}</li></ul>${limits}
         <div class="row live-actions"><button class="btn sm" data-open="${esc(pms[0].key)}" data-open-tab="varyant">İlk çiftin grafiklerini aç</button>
         <span class="tiny muted">Varyant, Yapı & Dimer ve Termodinamik · Çift İnceleme</span></div>
         ${live.result.specificity.multiplex ? localToolLink('scan', 'Multipleks sonuçlarını aç', pms[0]) : ''}</div></div>
     <div class="card"><div class="hd"><h2>Grafik özet</h2><span class="faint small">${esc(t.name)}</span></div><div class="bd scrollx" id="dTrack"></div></div>
     ${rejectionPanel}
-    ${pms.map(blastBlock).join('')}
+    ${sharedPrimers(pms).map(blastBlock).join('')}
   </div>`;
   const lo = Math.min(...pms.map(p => p.fStart)), hi = Math.max(...pms.map(p => p.rEnd));
   const pad = Math.max(30, (hi - lo) * .15);
@@ -282,11 +496,20 @@ function showDesign(el, S) {
     {tpl:t.seq, off:t.off, pairs:pms, showVars:false, win:[lo - pad, hi + pad]});
 }
 function rejBars(rcs, rmax) { return `<div style="display:grid;gap:6px">${rcs.map(([k, n]) => `<div style="display:grid;grid-template-columns:76px minmax(0,1fr) 64px;gap:10px;align-items:center;font-size:12.5px"><span class="mono"><b>${k}</b></span><div style="position:relative;height:18px;background:var(--sunk);border-radius:5px;overflow:hidden"><i style="position:absolute;inset:0 auto 0 0;width:${n/rmax*100}%;background:color-mix(in srgb,var(--accent) 55%,transparent)"></i><span class="tiny" style="position:relative;padding-left:8px;line-height:18px;color:var(--ink)">${esc((CATI[k] && CATI[k].name) || (k === 'LIMIT' ? 'dimer taraması sınırı' : k))}</span></div><span class="mono tiny" style="text-align:right">${ni(n)}</span></div>`).join('')}</div>`; }
+// Marks pairs whose forward or reverse primer already appears in a higher-ranked pair.
+function sharedPrimers(pms) {
+  const first = {F:{}, R:{}};
+  return pms.map(p => {
+    const shared = {F:first.F[p.F], R:first.R[p.R]};
+    first.F[p.F] ??= p.rank; first.R[p.R] ??= p.rank;
+    return {...p, shared};
+  });
+}
 function panelTSV(pms) { return 'pair_id\tprimer1\tprimer2\n' + pms.map(p => `${p.id}\t${p.F}\t${p.R}`).join('\n'); }
 function blastBlock(p) {
-  const row = (lab, s, strand, st, en, tm, g, self, self3) => `<tr><td><b>${lab}</b></td><td class="seq">${seqC(s)} ${copyBtn(s)}</td><td>${strand}</td><td class="n">${s.length}</td><td class="n">${st}</td><td class="n">${en}</td><td class="n">${nf(tm,2)}</td><td class="n">${nf(g*100,2)}</td><td class="n">${nf(self,2)}</td><td class="n">${nf(self3,2)}</td></tr>`;
+  const row = (lab, s, strand, st, en, tm, g, self, self3) => `<tr><td><b>${lab}</b></td><td class="seq"><span class="seqtext">${seqC(s)}</span>${copyBtn(s)}</td><td>${strand}</td><td class="n">${s.length}</td><td class="n">${st}</td><td class="n">${en}</td><td class="n">${nf(tm,2)}</td><td class="n">${nf(g*100,2)}</td><td class="n">${nf(self,2)}</td><td class="n">${nf(self3,2)}</td></tr>`;
   const d = p.d;
-  return `<div class="card"><div class="hd"><h2>Primer çifti ${p.rank}</h2><span class="chip">Pareto katmanı <b>${p.pareto}</b></span><span class="chip">skor <b class="mono">${nf(p.score,4)}</b></span>${p.match ? `<span class="chip" style="border-color:var(--accent);color:var(--accent2)">${ic('target')} proje panelinde: <b>${p.match.id}</b> · genom taraması var</span>` : ''}<span class="sp"></span><button class="btn sm" data-open="${p.key}">${ic('arrow')} Çift incelemesinde aç</button></div>
+  return `<div class="card"><div class="hd"><h2>Primer çifti ${p.rank}</h2><span class="chip">Pareto katmanı <b>${p.pareto}</b></span><span class="chip">skor <b class="mono">${nf(p.score,4)}</b></span>${p.shared?.F ? `<span class="chip warnchip">F primeri Çift ${p.shared.F} ile aynı</span>` : ''}${p.shared?.R ? `<span class="chip warnchip">R primeri Çift ${p.shared.R} ile aynı</span>` : ''}${p.match ? `<span class="chip" style="border-color:var(--accent);color:var(--accent2)">${ic('target')} proje panelinde: <b>${p.match.id}</b> · genom taraması var</span>` : ''}<span class="sp"></span><button class="btn sm" data-open="${p.key}">${ic('arrow')} Çift incelemesinde aç</button></div>
     <div class="bd flush scrollx"><table class="t" style="min-width:860px"><thead><tr><th></th><th>Dizi (5′→3′)</th><th>İplik</th><th class="n">Uzunluk</th><th class="n">Başlangıç</th><th class="n">Bitiş</th><th class="n">Tm °C</th><th class="n">GC %</th><th class="n">Self ΔG</th><th class="n">Self 3′ ΔG</th></tr></thead><tbody>
       ${row('Forward', p.F, 'Plus', p.fStart + 1, p.fEnd + 1, p.tmF, d.left.gc, d.left.self_dimer_dg, d.left.self_dimer3p_dg)}
       ${row('Reverse', p.R, 'Minus', p.rEnd + 1, p.rStart + 1, p.tmR, d.right.gc, d.right.self_dimer_dg, d.right.self_dimer3p_dg)}

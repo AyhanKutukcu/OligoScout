@@ -63,6 +63,7 @@ genomicSuperDups*.txt*
 # --- Uretilen web verisi (kaynak build betikleri tutulur) -------------------
 /web/oligoscout_data.json
 /web/index.html
+/web/site/
 
 # --- Derleme sistemleri ------------------------------------------------------
 CMakeCache.txt

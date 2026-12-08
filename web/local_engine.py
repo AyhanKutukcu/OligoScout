@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 
@@ -158,14 +159,42 @@ def parse_number(value):
             return value
 
 
+class Cancelled(Exception):
+    """The person who started the analysis cancelled it."""
+
+
+# The web worker sets CANCEL.event for the job it runs; long steps check it.
+CANCEL = threading.local()
+
+
+def check_cancel():
+    event = getattr(CANCEL, "event", None)
+    if event is not None and event.is_set():
+        raise Cancelled()
+
+
+MAX_SHARED_PRIMER = 2  # design results: pairs allowed per identical primer before others are preferred
+
+
 def run_command(command, timeout=720):
-    try:
-        process = subprocess.run(command, cwd=PYROOT, capture_output=True,
-                                 text=True, errors="replace", timeout=timeout, check=False)
-    except subprocess.TimeoutExpired as exc:
-        raise ValueError("Motor ayrılan süre içinde tamamlanamadı.") from exc
+    check_cancel()
+    process = subprocess.Popen(command, cwd=PYROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               text=True, errors="replace")
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            stdout, stderr = process.communicate(timeout=0.5)
+            break
+        except subprocess.TimeoutExpired:
+            event = getattr(CANCEL, "event", None)
+            if (event is not None and event.is_set()) or time.monotonic() > deadline:
+                process.kill()
+                process.communicate()
+                if event is not None and event.is_set():
+                    raise Cancelled() from None
+                raise ValueError("Motor ayrılan süre içinde tamamlanamadı.") from None
     if process.returncode:
-        log = (process.stderr or process.stdout).strip().splitlines()
+        log = (stderr or stdout).strip().splitlines()
         raise ValueError(f"Motor çalışması başarısız ({process.returncode}): {' '.join(log[-4:])[-800:]}")
 
 
@@ -236,6 +265,12 @@ class LocalEngine:
             raise ValueError("Yerel GRCh38 referansı hazır değil.")
         chrom, start, end = parse_region(region)
         return chrom, start, self.reference.read(chrom, start, end)
+
+    def region_sequence(self, region):
+        chrom, start, sequence = self.read_region(region)
+        if not 1 <= len(sequence) <= 5000:
+            raise ValueError("Bölge 1 tabanlı ve 1–5.000 baz uzunluğunda olmalı.")
+        return {"region": f"{chrom}:{start + 1}-{start + len(sequence)}", "sequence": sequence}
 
     def covered(self, chrom, start, end):
         chrom = variants.normalize_chrom(chrom)
@@ -419,7 +454,8 @@ class LocalEngine:
         return result
 
     def screen_design(self, source, candidates, count, work, stage):
-        selected, batches = [], []
+        selected, batches, reserve = [], [], []
+        uses = collections.Counter()
         checked = passed = 0
         batch_size = max(32, count * 4)
         t = source["template"]
@@ -437,14 +473,35 @@ class LocalEngine:
             )
             kept = specific_pairs(t, batch, folder)
             passed += len(kept)
-            kept = kept[:count - len(selected)]
-            selected.extend(kept)
-            if kept:
-                batches.append((folder, {p["id"] for p in kept}))
+            chosen = []
+            for pair in kept:
+                if len(selected) + len(chosen) >= count:
+                    break
+                # Diversity: neighbouring candidates often reuse one primer; keep at most
+                # MAX_SHARED_PRIMER pairs per primer and hold the rest in reserve.
+                if uses["F", pair["F"]] >= MAX_SHARED_PRIMER or uses["R", pair["R"]] >= MAX_SHARED_PRIMER:
+                    reserve.append((pair, folder))
+                    continue
+                uses["F", pair["F"]] += 1
+                uses["R", pair["R"]] += 1
+                chosen.append(pair)
+            selected.extend(chosen)
+            if chosen:
+                batches.append((folder, {p["id"] for p in chosen}))
             checked += len(batch)
             batch_size = min(512, batch_size * 2)
+        extra = []
+        if len(selected) < count and reserve:
+            extra = reserve[:count - len(selected)]
+            selected.extend(pair for pair, _ in extra)
+            for folder in dict.fromkeys(f for _, f in extra):
+                batches.append((folder, {pair["id"] for pair, f in extra if f is folder}))
+            order = {c["id"]: i for i, c in enumerate(candidates)}
+            selected.sort(key=lambda pair: order[pair["id"]])
         stats = {"scanned": checked, "rejected": checked - passed, "passed": passed,
-                 "unscanned": len(candidates) - checked, "requested": count}
+                 "unscanned": len(candidates) - checked, "requested": count,
+                 "held_for_diversity": len(reserve) - len(extra),
+                 "max_pairs_per_primer": MAX_SHARED_PRIMER}
         if not selected:
             return selected, stats, None
 

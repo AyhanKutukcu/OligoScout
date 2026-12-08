@@ -28,7 +28,7 @@ RENDER.cift = el => {
     <div class="card"><div class="bd pairhead">
       <div style="min-width:0">
         <div class="row" style="gap:8px;margin-bottom:8px"><select id="pairSel" style="width:auto;max-width:100%;font-weight:600">${opts}</select>
-          <span class="tag ${pm.kind === 'project' ? 'eng' : 'br'}">${pm.kind === 'project' ? 'motor çıktısı · ' + esc(D.meta.qc_dir) : (pm.kind === 'live' ? 'Primer tasarımı · ' : 'tarayıcı ön tasarımı · ') + esc(pm.profile)}</span></div>
+          <span class="tag ${pm.kind === 'project' ? 'eng' : 'br'}">${pm.kind === 'project' ? 'motor çıktısı · ' + esc(D.meta.qc_dir) : (pm.kind === 'live' ? 'Primer tasarımı · ' : 'tarayıcı ön tasarımı · ') + esc(PROFILES[pm.profile] ? profileName(PROFILES[pm.profile]) : pm.profile)}</span></div>
         <div style="display:grid;gap:6px">
           <div class="primerline"><span class="r F">F</span><span class="seq">${seqC(pm.F)}</span><span class="faint small">${pm.F.length} nt · ${pm.chrom}:${gposAny(pm, pm.fStart)}(+)</span>${copyBtn(pm.F)}</div>
           <div class="primerline"><span class="r R">R</span><span class="seq">${seqC(pm.R)}</span><span class="faint small">${pm.R.length} nt · ${pm.chrom}:${gposAny(pm, pm.rEnd)}(−)</span>${copyBtn(pm.R)}</div>
@@ -39,9 +39,9 @@ RENDER.cift = el => {
         <div class="row" style="gap:6px;justify-content:flex-end">${pm.kind === 'project' ? `<span class="chip">karar ${sev(pm.verdict)}</span><span class="chip">özgüllük ${sev(pm.spec)}</span><span class="chip">varyant ${sev(pm.varv)}</span>` : `<span class="chip">Pareto <b>${pm.pareto}</b></span><span class="chip">özgüllük ${pm.liveScan ? sev(worst([pm.liveScan.result.summary?.spc01, pm.liveScan.result.summary?.spc03])) : pm.liveBis ? sev('INFO','BIS-04 hazır') : sev('NA','taranmadı')}</span>`}</div>
         <div class="mini-stats"><div><div class="k">Ürün</div><div class="v">${pm.prod}<small class="faint" style="font-size:11px"> bp</small></div></div><div><div class="k">Tm F / R</div><div class="v">${nf(pm.tmF,1)} / ${nf(pm.tmR,1)}</div></div><div><div class="k">ΔTm</div><div class="v">${nf(pm.dtm,2)}</div></div><div><div class="k">θ(Ta) F / R</div><div class="v">${nf(pm.thetaF,2)} / ${nf(pm.thetaR,2)}</div></div></div>
       </div></div>
-      <div class="tabs pair-tabs" role="tablist" style="padding:0 10px">${PTABS.map(t => `<button role="tab" data-ptab="${t.id}" aria-selected="${STATE.ptab === t.id}">${ic(t.i)}${t.t}${tabSev[t.id] ? ' ' + sev(tabSev[t.id]) : ''}</button>`).join('')}</div>
+      <div class="tabs pair-tabs" role="tablist" style="padding:0 10px">${PTABS.map(t => `<button type="button" role="tab" id="ptab-${t.id}" aria-controls="ptab" data-ptab="${t.id}" aria-selected="${STATE.ptab === t.id}" tabindex="${STATE.ptab === t.id ? 0 : -1}">${ic(t.i)}${t.t}${tabSev[t.id] ? ' ' + sev(tabSev[t.id]) : ''}</button>`).join('')}</div>
     </div>
-    <div id="ptab"></div></div>`;
+    <div id="ptab" role="tabpanel" aria-labelledby="ptab-${STATE.ptab}"></div></div>`;
   $('#pairSel', el).onchange = e => {
     if (example) go('dokumantasyon/cift/' + e.target.value + '/' + STATE.ptab);
     else { STATE.pair = e.target.value; rerender(); }
@@ -393,7 +393,7 @@ function tabEvidence(host, pm, E) {
   const pass = x => (f === 'all' || (f === 'eval' && x.e.sev) || x.e.sev === f || (f === 'ne' && !x.e.sev && x.e.status !== 'profile' && x.e.status !== 'pend') || (f === 'profile' && x.e.status === 'profile') || (f === 'pend' && x.e.status === 'pend')) && (!q || (x.r.id + ' ' + x.r.name + ' ' + x.r.method).toLowerCase().includes(q));
   host.innerHTML = `<div class="stack"><div class="card"><div class="bd">
     <div class="row" style="justify-content:space-between;gap:16px"><div><div class="eyebrow">Bu çift için QC kataloğu</div><h2 style="font-size:19px;margin-top:4px">${cnt.eval} kural kanıtla değerlendirildi · ${cnt.FAIL} FAIL · ${cnt.WARN} WARN</h2>
-      <div class="small muted" style="margin-top:4px">${cnt.ne} kural bu çift için koşulmadı ya da panel düzeyinde · ${cnt.profile} kural ${esc(pm.profile)} profilinde uygulanmaz · ${cnt.pend} kural altyapı bekliyor. Ölçümü, eşiği ve modeli görmek için bir kurala tıklayın.</div></div>
+      <div class="small muted" style="margin-top:4px">${cnt.ne} kural bu çift için koşulmadı ya da panel düzeyinde · ${cnt.profile} kural ${esc(PROFILES[pm.profile] ? profileName(PROFILES[pm.profile]) : pm.profile)} profilinde uygulanmaz · ${cnt.pend} kural altyapı bekliyor. Ölçümü, eşiği ve modeli görmek için bir kurala tıklayın.</div></div>
       <div style="display:flex;height:12px;border-radius:6px;overflow:hidden;width:min(320px,100%);background:var(--sunk)">${[['FAIL','--fail'],['WARN','--warn'],['INFO','--info']].map(([k, v]) => `<i style="width:${cnt[k]/CAT.length*100}%;background:var(${v})"></i>`).join('')}<i style="width:${cnt.ne/CAT.length*100}%;background:var(--line2)"></i><i style="width:${cnt.pend/CAT.length*100}%;background:var(--probe);opacity:.6"></i></div></div>
     <div class="row" style="margin-top:14px;gap:10px"><div class="seg" id="evSeg">${[['all','Tümü ' + CAT.length],['FAIL','FAIL ' + cnt.FAIL],['WARN','WARN ' + cnt.WARN],['eval','Değerlendirilen ' + cnt.eval],['ne','Koşulmadı ' + cnt.ne],['profile','Profil dışı ' + cnt.profile],['pend','Bekliyor ' + cnt.pend]].map(([k, t]) => `<button data-f="${k}" aria-pressed="${f === k}">${t}</button>`).join('')}</div>
       <input type="text" id="evQ" placeholder="Kural ara: TH-02, dimer, varyant…" value="${esc(STATE.evQ || '')}" style="max-width:260px"></div></div></div>

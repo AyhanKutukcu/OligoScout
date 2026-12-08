@@ -33,7 +33,7 @@ RENDER.multipleks = el => {
           </details>
         </div>
         <div class="fsec"><h3><span class="n">2</span>Ortak tasarım koşulları</h3>
-          <label class="f"><span>Uygulama profili</span><select name="profile" id="mxProfile">${(D.app_profiles||[]).filter(p=>p.profile!=='bisulfite').map(p=>`<option value="${p.profile}" ${MPD.profile===p.profile?'selected':''}>${esc(p.profile)} — ${esc(p.description)}</option>`).join('')}</select></label>
+          <label class="f"><span>Uygulama profili</span><select name="profile" id="mxProfile">${(D.app_profiles||[]).filter(p=>p.profile!=='bisulfite').map(p=>`<option value="${p.profile}" ${MPD.profile===p.profile?'selected':''}>${esc(profileLabel(p))}</option>`).join('')}</select></label>
           <div class="fgrid c3" style="margin-top:12px">
             <label class="f"><span>Ürün min (bp)</span><input name="product_min" type="number" min="20" max="5000" value="${MPD.product_min}" required></label>
             <label class="f"><span>Ürün max (bp)</span><input name="product_max" type="number" min="20" max="5000" value="${MPD.product_max}" required></label>

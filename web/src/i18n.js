@@ -101,6 +101,7 @@ function applySiteLanguage(language) {
     button.setAttribute('aria-pressed', String(button.dataset.siteLanguage === language));
   }
   localizeBranch(document.body);
+  if (typeof setPageTitle === 'function' && typeof STATE !== 'undefined') setPageTitle();
 }
 
 function initSiteLanguage() {
@@ -124,6 +125,7 @@ function initSiteLanguage() {
     if (!button || button.dataset.siteLanguage === siteLanguage) return;
     applySiteLanguage(button.dataset.siteLanguage);
     try { localStorage.setItem(LOCALE_STORAGE_KEY, siteLanguage); } catch (_) {}
+    for (const field of document.querySelectorAll('[data-num]')) field.value = fmtNumInput(field.value);
     // Read-only views are redrawn so their numbers take the new format (1,234.5 vs 1.234,5);
     // views with forms or results keep their DOM and pick it up on the next render.
     if (['genel', 'katalog', 'dokumantasyon', 'iletisim'].includes(STATE.view)) rerender();

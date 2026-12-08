@@ -1,6 +1,6 @@
 "use strict";
 /* ================= veri & yardımcılar ================= */
-const D = JSON.parse(document.getElementById('osdata').textContent);
+const D = OS_DATA;
 OS.setParams(D.engine_params);
 const TPL = D.meta.template, OFF = D.meta.offset, CHR = D.meta.chrom;
 const COND0 = {na:50, mg:1.5, dntp:0.6, pnm:200, ta:60};
@@ -10,6 +10,9 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 // Numbers follow the page language: 1,234.5 in English, 1.234,5 in Turkish.
 function numLocale() { try { return siteLanguage === 'en' ? 'en-US' : 'tr-TR'; } catch { return 'tr-TR'; } }
 const pct = (x, d=1) => { const v = nf(x, d); try { return siteLanguage === 'en' ? v + '%' : '%' + v; } catch { return '%' + v; } };
+// Form numbers: either separator is accepted; inputs show the page language's separator.
+const parseNum = v => { const t = String(v ?? '').trim().replace(/\s/g, '').replace(',', '.'); return t === '' ? NaN : Number(t); };
+const fmtNumInput = v => v === '' || v == null ? '' : (typeof siteLanguage !== 'undefined' && siteLanguage === 'en' ? String(v).replace(',', '.') : String(v).replace('.', ','));
 const nf = (x, d=1) => (x==null || x==='' || isNaN(+x)) ? '—' : (+x).toLocaleString(numLocale(), {minimumFractionDigits:d, maximumFractionDigits:d});
 const ni = x => (x==null||isNaN(+x)) ? '—' : Math.round(+x).toLocaleString(numLocale());
 const gpos = i => (OFF + i + 1).toLocaleString(numLocale());          // 0-tabanlı şablon indeksi → 1-tabanlı chr22 koordinatı
@@ -353,11 +356,23 @@ function route() {
   STATE.view = examples.includes(page) ? 'dokumantasyon' : VIEWS.some(v => v.id === page) ? page : 'genel';
   rerender(true);
 }
+// Browser tab title per page, in the page language: "Design Primers · OligoScout".
+function setPageTitle() {
+  const v = VIEWS.find(x => x.id === STATE.view);
+  if (!v || v.id === 'genel') { document.title = 'OligoScout'; return; }
+  const parts = [v.t];
+  if (v.id === 'dokumantasyon' && STATE.docSection && STATE.docSection !== 'rehber' && typeof DOC_PAGES !== 'undefined') {
+    const page = DOC_PAGES.find(([id]) => id === STATE.docSection);
+    if (page) parts.unshift(page[1]);
+  }
+  document.title = parts.map(translateMessage).join(' · ') + ' · OligoScout';
+}
 function go(view, opts={}) { Object.assign(STATE, opts); navigate(view); }
 function rerender(scrollTop) {
   $$('.nav a').forEach(a => a.setAttribute('aria-current', a.dataset.v === STATE.view ? 'page' : 'false'));
   const v = VIEWS.find(x => x.id === STATE.view);
   $('#vtitle').textContent = v.t; $('#vsub').textContent = SUBT[v.id] || '';
+  setPageTitle();
   const el = $('#view'); el.innerHTML = ''; el.className = 'wrap fadein';
   try { RENDER[v.id](el); } catch (err) { el.innerHTML = `<div class="note warn">${ic('warn')}<div><b>Görünüm çizilemedi.</b> ${esc(err.message)}</div></div>`; console.error(err); }
   if (scrollTop) window.scrollTo(0, 0);

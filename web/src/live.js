@@ -16,8 +16,12 @@ function analysisStatus(job) {
   return job.status === 'running' ? 'Analiz sürüyor' : 'Analiz hazırlanıyor';
 }
 
-function analysisLoading(job) {
-  return `<div class="analysis-loading"><span class="analysis-spinner" aria-hidden="true"></span><span>${analysisStatus(job)}</span></div>`;
+// The server reports the step it is on; it is shown with the elapsed time and a cancel button.
+function analysisLoading(job, key) {
+  const seconds = job.started ? Math.max(0, Math.round((Date.now() - job.started) / 1000)) : 0;
+  return `<div class="analysis-loading"><span class="analysis-spinner" aria-hidden="true"></span><span class="analysis-text"><b>${analysisStatus(job)}</b>${
+    job.stage && job.status === 'running' ? `<span class="analysis-stage">${esc(job.stage)}</span>` : ''}<span class="analysis-time mono">${seconds} sn</span></span>${
+    key && job.id ? `<button type="button" class="btn sm" data-cancel-job="${esc(key)}">İptal et</button>` : ''}</div>`;
 }
 
 function refreshConnection() {
@@ -63,38 +67,56 @@ function jobNotice(key) {
   const pending = LIVE.pending.get(key);
   const error = LIVE.errors.get(key);
   return `<div class="live-notice" data-live-progress="${esc(key)}" aria-live="polite">${pending
-    ? analysisLoading(pending) : error ? liveNote(error, true) : ''}</div>`;
+    ? analysisLoading(pending, key) : error ? liveNote(error, true) : ''}</div>`;
 }
 
 function updateJobNotice(key) {
   $$('[data-live-progress]').filter(el => el.dataset.liveProgress === key).forEach(el => {
     const state = LIVE.pending.get(key);
     const error = LIVE.errors.get(key);
-    el.innerHTML = state ? analysisLoading(state) : error ? liveNote(error, true) : '';
+    el.innerHTML = state ? analysisLoading(state, key) : error ? liveNote(error, true) : '';
   });
   refreshConnection();
 }
 
+document.addEventListener('click', async event => {
+  const button = event.target.closest('[data-cancel-job]');
+  if (!button) return;
+  const job = LIVE.pending.get(button.dataset.cancelJob);
+  if (!job?.id) return;
+  button.disabled = true;
+  job.cancelRequested = true;
+  try { await liveRequest('/api/jobs/' + job.id + '/cancel', {}); } catch {}
+});
+
+// Polling slows down as the analysis runs: 1 s at first, then up to every 3 s.
+const pollDelay = (job, polls) => job.status === 'queued' ? 1500 : Math.min(3000, 1000 + polls * 250);
+
 async function runLocalJob(key, data, onDone) {
   if (!liveReady() || LIVE.pending.has(key)) return;
-  LIVE.pending.set(key, {status:'starting'});
+  const started = Date.now();
+  LIVE.pending.set(key, {status:'starting', started});
   LIVE.errors.delete(key);
   updateJobNotice(key);
+  const timer = setInterval(() => updateJobNotice(key), 1000);
   try {
     let job = await liveRequest('/api/jobs', data);
+    let polls = 0;
     while (job.status === 'queued' || job.status === 'running') {
-      const statusChanged = LIVE.pending.get(key)?.status !== job.status;
-      LIVE.pending.set(key, job);
-      if (statusChanged) updateJobNotice(key);
-      await new Promise(resolve => setTimeout(resolve, job.status === 'queued' ? 900 : 550));
+      const cancelRequested = LIVE.pending.get(key)?.cancelRequested;
+      LIVE.pending.set(key, {...job, started, cancelRequested});
+      updateJobNotice(key);
+      await new Promise(resolve => setTimeout(resolve, pollDelay(job, polls++)));
       job = await liveRequest('/api/jobs/' + job.id);
     }
+    if (job.status === 'cancelled') throw new Error('Analiz iptal edildi.');
     if (job.status !== 'done') throw new Error(job.error || 'Motor sonuç üretemedi.');
     LIVE.pending.delete(key);
     onDone(job.result, job.id);
   } catch (error) {
     LIVE.errors.set(key, error.message);
   } finally {
+    clearInterval(timer);
     LIVE.pending.delete(key);
     updateJobNotice(key);
   }
@@ -111,20 +133,54 @@ function readLiveRegion(value) {
   return {region: 'chr' + parts[1].toUpperCase() + ':' + first + '-' + last, size};
 }
 
+const fieldError = (field, message) => Object.assign(new Error(message), {field});
+const FASTA_EXAMPLE = '>chr22:20000551-20000870';
+
+// The design target: the region, plus the FASTA sequence when one was entered for it.
 function liveDesignTemplate() {
-  if (DSG.src === 'bolge') return readLiveRegion(DSG.region);
   const fasta = DSG.fasta.trim();
-  const lines = fasta.split(/\r?\n/);
-  const header = lines[0].match(/^>\s*(\S+)(?:\s|$)/);
-  if (!header || lines.slice(1).some(line => line.startsWith('>'))) {
-    throw new Error('Tek FASTA kaydı ve başında GRCh38 koordinatı gerekli.');
+  if (!fasta) {
+    if (!String(DSG.region).trim()) throw fieldError('gregion', 'Bölge girin ya da koordinatlı FASTA yapıştırın.');
+    try { return readLiveRegion(DSG.region); } catch (error) { throw fieldError('gregion', error.message); }
   }
-  const template = readLiveRegion(header[1]);
+  const lines = fasta.split(/\r?\n/);
+  if (!lines[0].startsWith('>')) {
+    throw fieldError('fasta', `FASTA bir başlık satırıyla başlamalı ve başlıkta GRCh38 koordinatı olmalı, örneğin ${FASTA_EXAMPLE}.`);
+  }
+  if (lines.slice(1).some(line => line.startsWith('>'))) throw fieldError('fasta', 'Tek FASTA kaydı girin.');
+  let template;
+  try { template = readLiveRegion(lines[0].slice(1).trim().split(/\s/)[0]); }
+  catch { throw fieldError('fasta', `FASTA başlığı GRCh38 koordinatı içermeli, örneğin ${FASTA_EXAMPLE}. Koordinatsız dizi kabul edilmez.`); }
   const sequence = lines.slice(1).join('').replace(/\s/g, '').toUpperCase();
-  if (!/^[ACGTN]+$/.test(sequence) || sequence.length !== template.size) {
-    throw new Error('FASTA dizisinin uzunluğu ve alfabesi başlıktaki bölgeyle uyumlu olmalı.');
+  if (!/^[ACGTN]+$/.test(sequence)) throw fieldError('fasta', 'FASTA dizisinde yalnız A, C, G, T ve N kullanılabilir.');
+  if (sequence.length !== template.size) {
+    throw fieldError('fasta', `Başlıktaki bölge ${template.size} bp, dizi ${sequence.length} bp. Uzunluklar eşleşmeli.`);
   }
   return {...template, sequence};
+}
+
+// Checks done before the request, so each message appears next to its field.
+function checkDesignForm(el) {
+  const read = id => parseNum($('#' + id, el).value);
+  if (!PROFILES[DSG.profile]) throw fieldError('prof', 'Bir uygulama profili seçin.');
+  for (const field of $$('#dform [data-num]', el)) {
+    if (field.disabled) continue;
+    const label = field.closest('label')?.querySelector('span')?.firstChild?.textContent.trim() || field.id;
+    if (field.value.trim() === '') {
+      if (field.hasAttribute('data-required')) throw fieldError(field.id, `${label}: bir değer girin.`);
+      continue;
+    }
+    const value = parseNum(field.value), lo = +field.dataset.min, hi = +field.dataset.max;
+    if (!Number.isFinite(value) || value < lo || value > hi || (field.dataset.step === '1' && !Number.isInteger(value))) {
+      throw fieldError(field.id, `${label}: ${fmtNumInput(lo)} ile ${fmtNumInput(hi)} arasında ${field.dataset.step === '1' ? 'bir tam sayı' : 'bir sayı'} girin.`);
+    }
+  }
+  for (const [lo, hi, label] of [['pmin', 'pmax', 'Ürün min, ürün max değerini aşamaz.'], ['lmin', 'lmax', 'Uzunluk min, uzunluk max değerini aşamaz.'],
+    ['gmin', 'gmax', 'GC % min, GC % max değerini aşamaz.'], ['tmin', 'tmax', 'Tm min, Tm max değerini aşamaz.']]) {
+    if (read(lo) > read(hi)) throw fieldError(lo, label);
+  }
+  if (!(read('tmin') <= read('topt') && read('topt') <= read('tmax'))) throw fieldError('topt', 'Tm opt, Tm min ile Tm max arasında olmalı.');
+  if (!/^\s*[0-5]\s*[-–]\s*[0-5]\s*$/.test($('#clamp', el).value)) throw fieldError('clamp', 'GC clamp değerini min-max biçiminde girin, örneğin 1-3.');
 }
 
 function liveConditions(form) {
@@ -133,32 +189,34 @@ function liveConditions(form) {
 }
 
 function submitLiveDesign(el) {
-  const form = $('#dform', el);
   const button = $('#goBtn', el);
   try {
     const t = liveDesignTemplate();
-    const read = id => $('#' + id, el).valueAsNumber;
+    checkDesignForm(el);
+    const read = id => parseNum($('#' + id, el).value);
     const range = (first, last, requireBoth = false) => {
       const a = read(first), b = read(last);
       if (!Number.isFinite(a) && !Number.isFinite(b)) return null;
       if (requireBoth && (!Number.isFinite(a) || !Number.isFinite(b))) {
-        throw new Error('Kapsanacak hedefin başını ve sonunu birlikte girin.');
+        throw fieldError(Number.isFinite(a) ? last : first, 'Kapsanacak hedefin başını ve sonunu birlikte girin.');
       }
-      return [Number.isFinite(a) ? a : 1, Number.isFinite(b) ? b : t.size];
+      const span = [Number.isFinite(a) ? a : 1, Number.isFinite(b) ? b : t.size];
+      if (span[0] > span[1] || span[1] > t.size) throw fieldError(first, `Konumlar 1–${t.size} aralığında olmalı ve baş, sondan büyük olmamalı.`);
+      return span;
     };
     const constraints = readCons(el);
     const payload = {tool:'design', region:t.region, reference_sequence:t.sequence,
-      profile:$('#prof', el).value, conversion:$('#conversion', el).value,
+      profile:DSG.profile, conversion:$('#conversion', el).value,
       constraints, salt_model:constraints.salt_model, top:+$('#nRet', el).value,
       conditions:{na:read('na'), mg:read('mg'), dntp:read('dntp'), pnm:read('pnm'), ta:read('ta')},
       target_range:range('tFrom', 'tTo'), left_region:range('fFrom', 'fTo'),
       right_region:range('rFrom', 'rTo'), must_cover:range('cFrom', 'cTo', true),
       variant_filter:$('#vOn', el).checked, variant_af:+$('#vAf', el).value,
       variant_scope:$('#vScope', el).value, search_mode:$('#sMode', el)?.value || 'anchored'};
-    if (!form.reportValidity()) return;
+    LIVE.errors.delete('design');
     button.disabled = true;
     STATE.design = null;
-    $('#dres', el).replaceChildren();
+    $('#dres', el).innerHTML = jobNotice('design');
     runLocalJob('design', payload, (result, id) => {
       acceptLiveDesign(result, id);
       if (STATE.view === 'tasarla') showDesign($('#view'), STATE.design);
@@ -166,10 +224,11 @@ function submitLiveDesign(el) {
     }).finally(() => {
       if (STATE.view !== 'tasarla') return;
       const currentButton = $('#goBtn');
-      if (currentButton) currentButton.disabled = !liveReady();
-      if (LIVE.errors.has('design')) $('#dres').innerHTML = designIntro();
+      if (currentButton) currentButton.disabled = !liveReady() || !PROFILES[DSG.profile];
+      if (LIVE.errors.has('design')) $('#dres').innerHTML = jobNotice('design') + designIntro();
     });
   } catch (error) {
+    if (error.field && showFieldError(el, error.field, error.message)) return;
     LIVE.errors.set('design', error.message);
     updateJobNotice('design');
   }

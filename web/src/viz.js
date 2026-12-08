@@ -14,11 +14,17 @@ function overviewTrack(width, opts) {
   out.push(`<text x="4" y="${y+17}" class="ax">${variantPair?.chrom || pairs[0]?.chrom || (off ? CHR : 'konum')}</text>`); y += 26;
   if (region) out.push(`<rect x="${x(region[0])}" y="${y-4}" width="${Math.max(2, x(region[1]+1)-x(region[0]))}" height="2000" fill="${css('--accent')}" opacity=".06"/>`);
   if (showGC) {
-    const w = span > 600 ? 25 : 15, pts = []; const stp = Math.max(1, Math.floor(span / 500));
-    for (let i = Math.max(0, lo); i + w <= Math.min(L, hi + w); i += stp) { if (i + w > L) break; let n = 0; for (let k = i; k < i + w; k++) if (tpl[k] === 'G' || tpl[k] === 'C') n++; pts.push([x(i + w/2), y + 30 - (n/w) * 30]); }
-    out.push(`<text x="4" y="${y+19}" class="ax">GC %</text><line x1="${m.l}" x2="${width-m.r}" y1="${y+15}" y2="${y+15}" stroke="${css('--grid')}" stroke-dasharray="2 3"/>`);
-    if (pts.length > 1) out.push(`<path d="M${pts.map(p => p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')}L${pts.at(-1)[0]} ${y+30}L${pts[0][0]} ${y+30}Z" fill="${css('--accent')}" opacity=".14"/><path d="M${pts.map(p => p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')}" fill="none" stroke="${css('--accent')}" stroke-width="1.3"/>`);
-    y += 40;
+    // GC fraction in a sliding window, drawn on a 20–80 % scale (widened if the data fall outside it)
+    // so that local GC changes are visible rather than a flat line on a 0–100 % axis.
+    const w = span > 600 ? 25 : 15, raw = []; const stp = Math.max(1, Math.floor(span / 500)), H = 44;
+    for (let i = Math.max(0, lo); i + w <= Math.min(L, hi + w); i += stp) { if (i + w > L) break; let n = 0; for (let k = i; k < i + w; k++) if (tpl[k] === 'G' || tpl[k] === 'C') n++; raw.push([i + w/2, n / w]); }
+    const vmin = Math.min(.2, ...raw.map(p => p[1])), vmax = Math.max(.8, ...raw.map(p => p[1]));
+    const Y = v => y + 4 + (1 - (v - vmin) / (vmax - vmin)) * (H - 8);
+    const pts = raw.map(([i, v]) => [x(i), Y(v)]);
+    out.push(`<text x="4" y="${y+16}" class="ax">GC %</text><text x="4" y="${y+28}" class="axm">${w} nt</text>`
+      + [vmin, .5, vmax].map(v => `<line x1="${m.l}" x2="${width-m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="${css('--grid')}" stroke-dasharray="${v === .5 ? '4 3' : '2 4'}"/><text x="${m.l - 4}" y="${Y(v) + 3}" class="axm" text-anchor="end">${Math.round(v * 100)}</text>`).join(''));
+    if (pts.length > 1) out.push(`<path d="M${pts.map(p => p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')}L${pts.at(-1)[0]} ${Y(vmin)}L${pts[0][0]} ${Y(vmin)}Z" fill="${css('--accent')}" opacity=".12"/><path d="M${pts.map(p => p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')}" fill="none" stroke="${css('--accent')}" stroke-width="1.4"/>`);
+    y += H + 8;
   }
   if (showVars && (variantPair || (off === OFF && tpl === TPL))) {
     const H = 34; out.push(`<text x="4" y="${y+22}" class="ax">gnomAD</text><line x1="${m.l}" x2="${width-m.r}" y1="${y+H}" y2="${y+H}" stroke="${css('--line')}"/>`);

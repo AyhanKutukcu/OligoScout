@@ -1479,3 +1479,78 @@ dG37 < -9.0 (genel) / -7.0 (3')	dG37 < -9.0 (overall) / -7.0 (3′)
 partial: 1 yer	partial: 1 site
 yer	sites
 sol site + iplikte, sağ site − iplikte	left site on the + strand, right site on the − strand
+
+# Design form, progress and result summary (December 2026)
+Şablon girişi	Template input
+FASTA (koordinatlı)	FASTA (with coordinates)
+kromozom:başlangıç-bitiş (1 tabanlı)	chromosome:start-end (1-based)
+GRCh38.p14 üzerindeki 1–22, X veya Y kromozomundan en fazla 5.000 baz seçin.	Select up to 5,000 bases on chromosome 1–22, X or Y of GRCh38.p14.
+Referanstan diziyi getir	Fetch the sequence from the reference
+başlık GRCh38 koordinatı olmalı	the header must be a GRCh38 coordinate
+Başlıktaki koordinat bölge alanına aktarılır ve dizi referansla karşılaştırılır. Koordinatsız dizi kabul edilmez: genom taramasında beklenen ürün bu koordinatla tanınır.	The header coordinate is copied to the Region field and the sequence is checked against the reference. A sequence without coordinates is not accepted: the genome scan recognises the intended product by this coordinate.
+Dosyanın içeriği FASTA sekmesine aktarılır.	The file's content is placed in the FASTA tab.
+ürün boyu, Tm ve primer kısıtlarını belirler	sets the product size, Tm and primer limits
+Profil seçin…	Select a profile…
+CT (üst iplik)	CT (top strand)
+GA (alt iplik)	GA (bottom strand)
+Ürün, primer ve reaksiyon alanları profil seçilince açılır.	The product, primer and reaction fields open once a profile is selected.
+Konum kısıtları (isteğe bağlı)	Position constraints (optional)
+Tasarım aralığı başı	Design range start
+Tasarım aralığı sonu	Design range end
+Kapsanacak hedef başı	Target to cover, start
+Kapsanacak hedef sonu	Target to cover, end
+özelleştirildi	customised
+0 = kapalı	0 = off
+min-max, son 5 nt	min-max, last 5 nt
+ΔG eşiklerinden daha kararlı (daha negatif) dimer veren adaylar elenir. θ(Ta) min, adayın Ta'da hedefe bağlı kesrinin alt sınırıdır; 0 bu filtreyi kapatır.	Candidates whose dimers are more stable (more negative) than these ΔG limits are rejected. θ(Ta) min is the lowest allowed fraction of the primer bound to its target at Ta; 0 turns this filter off.
+Varyant ve özgüllük	Variants and specificity
+Filtre, seçilen bölge için gnomAD API veya önbellek verisi bulunduğunda uygulanır. Elenen aday VAR-02 (3′ penceresi) ya da VAR-03 (gövde) koduyla kaydedilir.	The filter applies when gnomAD API or cache data exist for the selected region. A rejected candidate is recorded as VAR-02 (3′ window) or VAR-03 (body).
+Ta, siz değiştirene kadar Tm opt değerini izler.	Ta follows the optimal Tm until you change it.
+Gösterilecek çift	Pairs to show
+Bağlantıyı kopyala	Copy link
+Aktif hedef	Active target
+dizi FASTA’dan	sequence from FASTA
+Henüz yok. Bölge girin ya da koordinatlı FASTA yapıştırın.	None yet. Enter a region or paste a FASTA record with coordinates.
+Konumlar seçilen şablon içinde 1 tabanlıdır: 1 =	Positions are 1-based within the selected template: 1 =
+, {0} = şablonun son bazı. Tasarım aralığı, adayların aranacağı alt bölgeyi daraltır; boş bırakılan alan kısıt koymaz.	, {0} = the template's last base. The design range narrows the part of the template searched for candidates; an empty field sets no limit.
+Konumlar seçilen şablon içinde 1 tabanlıdır. Tasarım aralığı, adayların aranacağı alt bölgeyi daraltır; boş bırakılan alan kısıt koymaz.	Positions are 1-based within the selected template. The design range narrows the part of the template searched for candidates; an empty field sets no limit.
+FASTA girdisi yeni bölgeyle eşleşmediği için temizlendi.	The FASTA input was cleared because it did not match the new region.
+Bölge, FASTA başlığından güncellendi.	The region was updated from the FASTA header.
+Dizi referanstan alındı ({0} bp). FASTA sekmesinde görebilirsiniz.	Sequence fetched from the reference ({0} bp). You can see it in the FASTA tab.
+Elle değiştirdiğiniz alanlar korundu:	Fields you changed were kept:
+Profil değerlerini kullan	Use the profile values
+Bağlantı kopyalandı. FASTA metni bağlantıya eklenmez; bölge, profil ve değiştirdiğiniz alanlar eklenir.	Link copied. It holds the region, the profile and the fields you changed; FASTA text is not included.
+İptal et	Cancel
+{0} sn	{0} s
+Analiz iptal edildi.	The analysis was cancelled.
+İptal edildi	Cancelled
+Bölge girin ya da koordinatlı FASTA yapıştırın.	Enter a region or paste a FASTA record with coordinates.
+FASTA bir başlık satırıyla başlamalı ve başlıkta GRCh38 koordinatı olmalı, örneğin {0}.	FASTA must start with a header line holding a GRCh38 coordinate, for example {0}.
+Tek FASTA kaydı girin.	Enter a single FASTA record.
+FASTA başlığı GRCh38 koordinatı içermeli, örneğin {0}. Koordinatsız dizi kabul edilmez.	The FASTA header must hold a GRCh38 coordinate, for example {0}. A sequence without coordinates is not accepted.
+FASTA dizisinde yalnız A, C, G, T ve N kullanılabilir.	The FASTA sequence may contain only A, C, G, T and N.
+Başlıktaki bölge {0} bp, dizi {1} bp. Uzunluklar eşleşmeli.	The header region is {0} bp but the sequence is {1} bp. The lengths must match.
+Bir uygulama profili seçin.	Select an application profile.
+{0}: bir değer girin.	{0}: enter a value.
+{0}: {1} ile {2} arasında bir tam sayı girin.	{0}: enter a whole number between {1} and {2}.
+{0}: {1} ile {2} arasında bir sayı girin.	{0}: enter a number between {1} and {2}.
+Ürün min, ürün max değerini aşamaz.	Min. product cannot exceed max. product.
+Uzunluk min, uzunluk max değerini aşamaz.	Min. length cannot exceed max. length.
+GC % min, GC % max değerini aşamaz.	Min. GC % cannot exceed max. GC %.
+Tm min, Tm max değerini aşamaz.	Tm min cannot exceed Tm max.
+Tm opt, Tm min ile Tm max arasında olmalı.	Optimal Tm must lie between Tm min and Tm max.
+GC clamp değerini min-max biçiminde girin, örneğin 1-3.	Enter the GC clamp as min-max, for example 1-3.
+Konumlar 1–{0} aralığında olmalı ve baş, sondan büyük olmamalı.	Positions must lie within 1–{0}, with the start not after the end.
+Aday {0}–{1} / {2}	Candidates {0}–{1} of {2}
+{0} aday çift tasarım filtrelerini geçti.	{0} candidate pairs passed the design filters.
+Sıralamadaki ilk {0} aday 24 kromozomda tarandı: {1} tanesi tek ürün verdi, {2} tanesi hedef dışı ürün ya da fazladan bağlanma yeri nedeniyle elendi.	The top {0} candidates were scanned across 24 chromosomes: {1} gave a single product and {2} were rejected for off-target products or extra binding sites.
+Genom taramasına aday kalmadı.	No candidates were left for the genome scan.
+Aynı primeri paylaşan {0} çift, sonuçlar çeşitli olsun diye listeye alınmadı (primer başına en fazla {1} çift).	{0} pairs that reuse a primer were left out so the results stay varied (at most {1} pairs per primer).
+· {0} sn	· {0} s
+F primeri Çift {0} ile aynı	Same F primer as pair {0}
+R primeri Çift {0} ile aynı	Same R primer as pair {0}
+skor	score
+Dizi (5′→3′)	Sequence (5′→3′)
+ctDNA / cfDNA (kısa amplikon)	ctDNA / cfDNA (short amplicon)
+Bisülfit dönüştürülmüş DNA	Bisulfite-converted DNA
+Bu örnek için listeden ctDNA / cfDNA profilini seçin. Ürün uzunluğu ve primer koşulları seçtiğiniz profile göre doldurulur; profil seçilmeden tasarım başlatılmaz.	For this example, select the ctDNA / cfDNA profile from the list. Product length and primer constraints are filled from the profile you select; a design cannot start without a profile.
